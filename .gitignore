@@ -1,0 +1,46 @@
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa*
+id_ed25519*
+secrets/
+credentials.json
+media/config/
+books/config/
+books/incoming/
+
+# Home lab data and backups
+*.local.*
+backups/
+*.sqlite
+*.db
+
+# VPN configs contain private keys
+wg*.conf
+*.ovpn
+
+# Dependencies and build output
+node_modules/
+target/
+.venv/
+__pycache__/
+dist/
+build/
+coverage/
+
+# Test output
+playwright-report/
+test-results/
+
+# Logs, editors and OS files
+*.log
+.vs/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

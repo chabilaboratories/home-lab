@@ -1,0 +1,23 @@
+{
+  "name": "Plex",
+  "about": "Films, shows and music for every TV at home",
+  "order": 1,
+  "vm": {
+    "file": "C:\\VirtualMachines\\plex\\plex.vmx",
+    "address": "192.0.2.10",
+    "user": "plexadmin",
+    "key": "%USERPROFILE%\\.ssh\\homelab_plex",
+    "known_hosts": "C:\\VirtualMachines\\plex\\known_hosts"
+  },
+  "details": "media",
+  "controls": ["power", "pause"],
+  "parts": [
+    { "name": "Plex", "about": "Watch your library", "port": 32400, "check": "/identity", "open": "/web/index.html" },
+    { "name": "Seerr", "about": "Search and request", "port": 5055, "check": "/api/v1/settings/public" },
+    { "name": "Radarr", "about": "Films", "port": 7878, "check": "/ping" },
+    { "name": "Sonarr", "about": "TV shows", "port": 8989, "check": "/ping" },
+    { "name": "Prowlarr", "about": "Finds releases", "port": 9696, "check": "/ping" },
+    { "name": "qBittorrent", "about": "Downloads", "port": 8080, "check": "/", "pauses": true },
+    { "name": "Bazarr", "about": "Subtitles", "port": 6767, "check": "/api/system/ping" }
+  ]
+}

@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Home lab architecture</title>
+<meta name="description" content="See how Plex, the media apps and the optional Books library run on a Windows PC. The diagram shows which connections use NordVPN or Tailscale.">
+<style>
+/* Both pages use the same theme setting. Dark is the default. */
+:root{color-scheme:dark;
+ --head:#172233;--paper:#1d2a3d;--ink:#f2f6fb;--muted:#b4c2d6;--rule:#3b4c66;--soft:#2d3d56;
+ --blue:#8fbcff;--wash:#2b4066;--button:#2f66e0;--track:#40536f;
+ --green:#6fe3b1;--mint:#17523f;--red:#ffb0c0;--rose:#74263d;--amber:#ffd58a;--sand:#5a4522}
+:root[data-theme=light]{color-scheme:light;
+ --head:#fff;--paper:#fff;--ink:#17202e;--muted:#566376;--rule:#dfe4eb;--soft:#f0f3f7;
+ --blue:#2657d8;--wash:#edf3ff;--button:#2355d7;--track:#dce3ed;
+ --green:#06764e;--mint:#e5f6ef;--red:#b0193e;--rose:#ffe9ed;--amber:#7a4b00;--sand:#fff1d6}
+
+:root{
+ --gap:clamp(22px,2.4vw,40px);--edge:4.4vw;
+ font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Arial,sans-serif;
+ color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums;
+ scroll-padding-top:calc(16px + env(safe-area-inset-top));-webkit-text-size-adjust:100%
+}
+*{box-sizing:border-box;min-width:0}
+body,p,h1,h2,h3,figure,ol,ul,pre{margin:0}
+body{padding-bottom:calc(30px + env(safe-area-inset-bottom));overflow-wrap:anywhere}
+h1,h2,h3,b,strong,nav,th{font-weight:600}
+h1,h2,h3{line-height:1.2;letter-spacing:-.035em}
+h1{font-size:clamp(34px,3.1vw,48px)}
+h2{font-size:25px;margin-bottom:16px}
+h3{font-size:20px;letter-spacing:-.025em;margin-bottom:10px}
+p+p{margin-top:10px}
+a,button{color:inherit;text-decoration:none;touch-action:manipulation;min-height:44px;min-width:44px}
+button{font:inherit;cursor:pointer;border:0;background:var(--soft);border-radius:8px;padding:0 16px;font-size:15px;font-weight:600}
+button[aria-pressed=true]{background:var(--button);color:var(--ink)}
+:root[data-theme=light] button[aria-pressed=true]{color:var(--paper)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.wrap{max-width:1580px;margin:auto;padding-left:max(var(--edge),env(safe-area-inset-left));padding-right:max(var(--edge),env(safe-area-inset-right))}
+.band{padding-block:28px}
+header{background:var(--head);padding-top:env(safe-area-inset-top)}
+/* Keeps a scrolled page from showing through behind the iPhone's clock. */
+body::before{content:"";position:fixed;z-index:1;inset:0 0 auto;height:env(safe-area-inset-top);background:var(--head)}
+.top,.brand:not([hidden]),nav,nav a,.controls,.pick{display:flex;align-items:center}
+.top{height:70px;gap:9px;max-width:none}
+.brand{font-size:23px;font-weight:700;letter-spacing:-.045em;gap:11px}
+.brand svg{width:33px;flex:none;color:var(--blue)}
+#theme{margin-left:auto}
+.intro{padding-top:28px;max-width:72ch}
+.intro p{color:var(--muted);margin-top:8px}
+nav{flex-wrap:wrap;gap:0 32px;margin-top:14px;border-bottom:1px solid var(--rule)}
+nav a{color:var(--muted);padding:0 4px;min-height:52px}
+nav a[aria-current],nav a:focus-visible{color:var(--blue);box-shadow:inset 0 -3px}
+@media(hover:hover){
+ nav a:hover{color:var(--blue)}
+ button:not([aria-pressed=true]):hover{background:var(--wash)}
+ button[aria-pressed=true]:hover{box-shadow:inset 0 0 0 2px var(--blue)}
+}
+
+/* Keep the path description in view alongside the drawing when there's room. */
+.controls{justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+.controls h2{margin:0}
+.pick{flex-wrap:wrap;gap:10px}
+.diagram{display:grid;grid-template-columns:minmax(960px,72%) 1fr;align-items:start}
+.map{display:block;width:100%;height:auto}
+.map text{fill:var(--ink);font-size:15px;font-weight:600}
+.map .s{font-size:14px;font-weight:400}
+.map .frame{fill:none;stroke:var(--track);stroke-width:1.5;rx:12px}
+.map .box{fill:var(--paper);stroke:var(--track);stroke-width:1.5;rx:8px}
+.map .zone{fill:var(--mint);stroke:var(--green);stroke-width:1.5;rx:12px}
+.map .zt{fill:var(--green)}
+.map .e{fill:none;stroke:var(--blue);stroke-width:2.5;stroke-linejoin:round;marker-end:url(#a)}
+.map marker path,.map .e+text{fill:var(--blue)}
+.map .hit .box{stroke:var(--blue);stroke-width:2}
+.map [data-p]:not(.hit) text{fill:var(--muted)}
+.map [data-p]:not(.hit) .e{opacity:.28}
+.map [data-p]:not(.hit) .zone{opacity:.45}
+.map .cut{display:none;color:var(--red)}
+.map .cut text{fill:currentColor}
+.drop .map .cut{display:inline}
+/* Keep the cross centred on the wire and clear of the WireGuard label. */
+.map .cut path{transform-box:fill-box;transform-origin:center;transform:scale(.32);stroke-width:9}
+.say{border-left:1px solid var(--rule);padding-left:var(--gap);margin-top:16px}
+.say>div+div{border-top:1px solid var(--rule);margin-top:18px;padding-top:18px}
+.say p,.steps li,.cmd p:last-child{color:var(--muted);font-size:15px}
+.say h3,.gaps h3,.steps b{font-size:17px;letter-spacing:-.02em;margin-bottom:5px}
+.say .gap h3{color:var(--amber)}
+
+/* Request flow and security notes */
+#flow h2,#dev h2{border-top:1px solid var(--rule);padding-top:28px}
+#flow,#dev{padding-top:0}
+#flow{padding-bottom:0}
+.steps{display:grid;grid-template-columns:repeat(7,1fr);gap:22px;padding:0}
+.steps li{margin-left:20px;padding-left:4px}
+.steps li::marker{color:var(--blue);font-weight:600}
+.steps b{display:block;color:var(--ink)}
+.warning{background:var(--rose)}
+.warning h2,.gaps h3{color:var(--red)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:calc(2 * var(--gap))}
+.gaps{list-style:none;padding:0}
+.gaps li+li{margin-top:18px}
+
+/* Reference tables and commands */
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:start;vertical-align:top;padding:11px 20px 11px 0}
+th:last-child,td:last-child{padding-right:0}
+th{font-size:14px;color:var(--muted)}
+td{border-top:1px solid var(--rule)}
+td:first-child{font-weight:600}
+#ports td:nth-child(2){white-space:nowrap}
+@media(min-width:821px){
+ #links td:first-child{width:23%}
+ #links td:nth-child(2){width:38%}
+ #parts td:first-child{width:18%}
+ #parts td:nth-child(2){width:20%}
+ #parts td:nth-child(3){width:28%}
+}
+#dev .two+h3,#dev table+h3{margin-top:28px}
+#cmds{row-gap:0}
+code,pre{font:14px/1.5 ui-monospace,Consolas,monospace}
+code{color:var(--blue)}
+.warning code{color:inherit}
+.cmd{border-top:1px solid var(--rule);padding-block:14px;display:grid;grid-template-columns:1fr auto;align-items:center;align-content:start;gap:8px 10px}
+.cmd p:first-child{font-weight:600}
+.cmd button{grid-area:1/2}
+.cmd pre,.cmd p:last-child{grid-column:1/-1}
+pre{overflow-x:auto;overscroll-behavior-x:contain;padding:12px 14px;background:var(--soft);border-radius:8px}
+.cmd p:last-child{font-size:14px}
+
+@media(max-width:1400px){
+ .diagram{display:block}
+ .say{border:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:20px var(--gap)}
+ .say>div,.say>div+div{border-top:1px solid var(--rule);padding-top:14px;margin:0}
+}
+@media(max-width:1240px){
+ .steps{grid-template-columns:repeat(4,1fr)}
+}
+@media(max-width:1180px){:root{--edge:3vw}}
+@media(max-width:820px){
+ :root{--edge:max(16px,5vw)}
+ .wrap:not(.top){max-width:640px}
+ .top{height:60px}
+ .brand{font-size:20px;gap:8px}
+ .brand svg{width:27px}
+ h1{font-size:30px;text-wrap:balance}
+ h2{font-size:22px}
+ .two{grid-template-columns:1fr;gap:22px}
+ .intro{padding-top:20px}
+ .intro p{font-size:15px}
+ nav{gap:0 18px;font-size:15px;margin-top:10px}
+ nav a{min-height:44px}
+ .band{padding-block:22px}
+ #flow h2,#dev h2{padding-top:22px}
+ .controls{margin-bottom:12px}
+ .pick{flex:1 1 100%}
+ .pick button{flex:auto;padding:0 12px}
+ .say{grid-template-columns:1fr;gap:14px}
+ .steps{grid-template-columns:1fr;gap:0}
+ .steps li{padding-block:12px;border-top:1px solid var(--rule)}
+ .warning .two{gap:18px}
+ .compact{font-size:14px}
+ .compact :is(th,td):not(:last-child){padding-right:10px}
+ #dirs td:first-child{width:42%}
+ .stack,.stack tbody{display:block}
+ .stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .stack tr{display:grid;gap:6px;padding:14px 0;border-top:1px solid var(--rule)}
+ .stack td{display:grid;grid-template-columns:32% 1fr;gap:10px;padding:0;border:0}
+ .stack td::before{content:attr(data-l);color:var(--muted);font-size:14px;font-weight:500}
+}
+@media(max-width:600px){
+ .pick{display:grid;grid-template-columns:1fr 1fr}
+ .pick button:last-child{grid-column:1/-1}
+}
+@media(max-width:374px){
+ nav{column-gap:9px}
+ button{padding:0 12px}
+ .pick button{padding:0 8px;font-size:14px}
+}
+/* At phone width, put both ends of each connection on the same line. */
+.routes{display:none}
+@media(max-width:1023px){
+ .map{display:none}
+ .routes{display:grid;gap:10px;font-size:15px;text-align:center}
+ .routes>div{display:grid;grid-template-columns:1fr 32px 1fr;align-items:center;color:var(--muted)}
+ .routes b{color:var(--ink)}
+ .routes b+b{grid-column:3}
+ .routes span{display:grid;align-content:center;align-self:stretch;border:1.5px solid var(--track);border-radius:8px;padding:10px 6px}
+ .routes .hit{color:var(--blue)}
+ .routes .hit span{border-color:var(--blue);color:var(--ink)}
+ .routes .zone span:first-child{color:var(--green);background:var(--mint);border-color:var(--green)}
+ .routes strong{font-size:20px}
+ .routes .blocked,.drop .routes .tunnel{display:none}
+ .drop .routes .blocked{display:block;color:var(--red)}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap top">
+    <a class="brand" id="home" href="/" hidden><svg viewBox="0 0 34 36" fill="currentColor" aria-hidden="true"><path d="M17 1 34 10 17 19 0 10ZM0 18l5-2.7 12 6.4 12-6.4 5 2.7-17 9ZM0 26l5-2.7 12 6.4 12-6.4 5 2.7-17 9Z"/></svg>Home lab</a>
+    <button id="theme" type="button">Light mode</button>
+  </div>
+</header>
+<main>
+<div class="wrap">
+  <div class="intro">
+    <h1>How the home lab works</h1>
+    <p>Your Windows PC runs Plex and six media apps in an Ubuntu virtual machine (VM). Plex streams to your TVs over the home network. The media apps use NordVPN to find and download films and shows.</p>
+  </div>
+  <nav aria-label="Sections"><a href="#map">Diagram</a><a href="#flow">A request</a><a href="#secure">Security</a><a href="#limits">Known limits</a><a href="#dev">Developer docs</a></nav>
+</div>
+
+<section class="band" id="map"><div class="wrap">
+  <div class="controls">
+    <h2>Where everything runs</h2>
+    <div class="pick" id="pick" role="group" aria-label="Show a path"></div>
+  </div>
+  <div class="diagram">
+  <figure id="diagram" role="img" aria-label="Plex and the six media apps run on the same VM. Only the six apps use NordVPN. If installed, Books connects directly to Project Gutenberg and saves books on the media disk. Away from home, Tailscale connects your phone to the PC, where the dashboard forwards app requests to the VM.">
+  <svg class="map" viewBox="0 0 990 660">
+    <defs><marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="7" preserveAspectRatio="none" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
+    <text x="20" y="40">At home</text><text x="790" y="40">Internet</text>
+    <rect class="frame" x="240" y="16" width="480" height="632"/><text x="254" y="38">Windows PC</text>
+    <rect class="frame" x="264" y="50" width="436" height="506"/><text x="278" y="74">Plex VM (Ubuntu)</text>
+
+    <g data-p="tv drop"><rect class="box" x="20" y="100" width="160" height="64"/><text x="36" y="128">TVs</text><text class="s" x="36" y="148">Plex app</text></g>
+    <g data-p="ask"><rect class="box" x="20" y="312" width="160" height="64"/><text x="36" y="340">Phone or laptop</text><text class="s" x="36" y="360">Browser</text></g>
+
+    <g data-p="tv away drop"><rect class="box" x="300" y="100" width="170" height="64"/><text x="316" y="128">Plex</text><text class="s" x="316" y="148">Plays your library</text></g>
+    <g data-p="tv get away drop"><rect class="box" x="524" y="100" width="156" height="64"/><text x="540" y="128">Media disk</text><text class="s" x="540" y="148">/srv/media</text></g>
+    <g data-p="away drop"><rect class="box" x="524" y="196" width="156" height="64"/><text x="540" y="224">Books (optional)</text><text class="s" x="540" y="244">Outside the VPN</text></g>
+
+    <g data-p="ask get away drop"><rect class="zone" x="284" y="288" width="400" height="252"/><text class="zt" x="432" y="312">Download zone</text></g>
+    <g data-p="ask away"><rect class="box" x="300" y="324" width="116" height="44"/><text x="314" y="351">Seerr</text></g>
+    <g data-p="ask get away drop"><rect class="box" x="432" y="324" width="116" height="44"/><text x="446" y="351">Prowlarr</text>
+      <rect class="box" x="300" y="384" width="116" height="44"/><text x="314" y="411">Radarr</text>
+      <rect class="box" x="432" y="384" width="116" height="44"/><text x="446" y="411">Sonarr</text></g>
+    <g data-p="get away drop"><rect class="box" x="300" y="444" width="116" height="44"/><text x="314" y="471">Bazarr</text>
+      <rect class="box" x="432" y="444" width="116" height="44"/><text x="446" y="471">qBittorrent</text>
+      <text class="s zt" x="300" y="516">The apps reach each other inside the zone</text></g>
+    <g data-p="get ask drop"><rect class="box" x="580" y="324" width="88" height="164"/><text x="592" y="396">VPN</text><text x="592" y="414">gate</text></g>
+
+    <g data-p="away"><rect class="box" x="300" y="578" width="384" height="52"/><text x="316" y="601">Tailscale and the dashboard</text><text class="s" x="316" y="619">Forward app requests to the VM</text></g>
+
+    <g data-p="plextv"><rect class="box" x="790" y="100" width="180" height="64"/><text x="806" y="128">plex.tv</text><text class="s" x="806" y="148">Sign-in and artwork</text></g>
+    <g data-p="away drop"><rect class="box" x="790" y="196" width="180" height="64"/><text x="806" y="224">Project Gutenberg</text><text class="s" x="806" y="244">Free books</text></g>
+    <g data-p="get ask drop"><rect class="box" x="790" y="374" width="180" height="64"/><text x="806" y="402">NordVPN server</text><text class="s" x="806" y="422">Way out to the internet</text></g>
+    <g data-p="get ask drop"><rect class="box" x="790" y="486" width="180" height="54"/><text x="806" y="510">Download sources</text><text class="s" x="806" y="528">Files and subtitles</text></g>
+    <g data-p="away"><rect class="box" x="790" y="578" width="180" height="52"/><text x="806" y="601">Your phone</text><text class="s" x="806" y="619">Away from home</text></g>
+
+    <g data-p="tv drop"><path class="e" d="M300 132H184"/><text class="s" x="190" y="124">plays</text></g>
+    <g data-p="tv drop"><path class="e" d="M470 118H520"/><text class="s" x="478" y="110">reads</text></g>
+    <g data-p="get"><path class="e" d="M496 288V146H520"/><text class="s" x="503" y="278">files</text></g>
+    <g data-p="away drop"><path class="e" d="M602 196V168"/><path class="e" d="M680 228H786"/><text class="s" x="728" y="220">HTTPS</text></g>
+    <g data-p="plextv"><path class="e" d="M385 100V86H880V96"/><text class="s" x="560" y="80">HTTPS</text></g>
+    <g data-p="ask"><path class="e" d="M180 346H296"/><text class="s" x="185" y="338" textLength="48" lengthAdjust="spacingAndGlyphs">requests</text></g>
+    <g data-p="away"><path class="e" d="M790 604H688"/><text class="s" x="724" y="596" textLength="57" lengthAdjust="spacingAndGlyphs">encrypted</text><path class="e" d="M416 578V559"/><text class="s" x="432" y="571">to Plex and the apps</text></g>
+    <g data-p="get ask drop"><path class="e" d="M548 406H576"/></g>
+    <g data-p="get ask"><path class="e" d="M668 406H786"/><text class="s" x="725" y="398" textLength="59" lengthAdjust="spacingAndGlyphs">WireGuard</text><path class="e" d="M880 438V482"/></g>
+    <g class="cut" data-p="drop"><path d="M738 390 766 422M766 390 738 422" stroke="currentColor" stroke-width="5" fill="none"/><text x="727" y="444" textLength="55" lengthAdjust="spacingAndGlyphs">Blocked</text></g>
+  </svg>
+  <div class="routes">
+    <div><b>Windows PC</b><b>Away from home</b></div>
+    <div data-p="away"><span>Tailscale and the dashboard</span>←<span>Your phone</span></div>
+    <div><b>Ubuntu VM</b><b>At home</b></div>
+    <div data-p="tv drop"><span>Plex</span>→<span>TVs</span></div>
+    <div data-p="ask"><span>Seerr</span>←<span>Browser</span></div>
+    <div><b>Same VM</b><b>Internet</b></div>
+    <div data-p="away drop"><span>Books (optional)</span>→<span>Project Gutenberg</span></div>
+    <div class="zone" data-p="ask get drop"><span>Six media apps</span><strong class="tunnel">→</strong><strong class="blocked">×</strong><span>NordVPN</span></div>
+  </div>
+  </figure>
+  <div class="say" aria-live="polite" id="say"></div>
+  </div>
+</div></section>
+
+<section class="band" id="flow"><div class="wrap">
+  <h2>What happens when you request a film or show</h2>
+  <ol class="steps">
+    <li><b>Seerr</b>You search and press Request.</li>
+    <li><b>Radarr or Sonarr</b>Films go to Radarr, TV shows to Sonarr.</li>
+    <li><b>Prowlarr</b>Searches the sources you chose.</li>
+    <li><b>qBittorrent</b>Downloads the file through NordVPN.</li>
+    <li><b>Library</b>Radarr or Sonarr names the file and links it into your library, so it takes up space once.</li>
+    <li><b>Bazarr</b>Looks for subtitles from the providers you choose.</li>
+    <li><b>Plex</b>Scans the library for new files.</li>
+  </ol>
+</div></section>
+
+<section class="band" id="secure"><div class="wrap">
+  <h2>What protects each connection</h2>
+  <table class="stack"><thead><tr><th>Connection</th><th>Protection</th><th>Who can still see it</th></tr></thead><tbody id="links"></tbody></table>
+</div></section>
+
+<section class="band warning" id="limits"><div class="wrap">
+  <h2>Known limits</h2>
+  <div class="two">
+    <ul class="gaps">
+      <li><h3>Finish setup on a trusted network</h3>Whoever claims the Plex server first owns it. The first Plex account to sign in to Seerr becomes its administrator. Until you complete these steps, anyone on your home network could take control of either app. Set the login for the other five media apps when setup prompts you.</li>
+      <li><h3>Direct logins at home use plain HTTP</h3>Someone who can see the traffic to the media apps could read your password. Use the Tailscale links even at home to encrypt the connection to the PC.</li>
+      <li><h3>The media apps are open to your home network</h3>Docker opens their ports around the VM’s firewall, on every IPv4 address of the VM. So any device on your home network can reach their login pages. Do not forward these ports on your router.</li>
+    </ul>
+    <ul class="gaps">
+      <li><h3>Setup does not encrypt the disks</h3>Unless you encrypt the drives yourself, someone with access to them could read your media, settings and keys.</li>
+      <li><h3>The SSH key has no passphrase</h3>Anyone who can read the key that setup creates can use it to sign in to the VM as <code>plexadmin</code>.</li>
+      <li><h3>The VPN covers only the six media apps</h3>Your internet provider can see the connection to NordVPN and traffic outside the tunnel. Plex and Books connect to the internet directly.</li>
+    </ul>
+  </div>
+</div></section>
+
+<section class="band" id="dev"><div class="wrap">
+  <h2>Developer docs</h2>
+  <div class="two">
+    <div>
+      <h3>Where things are</h3>
+      <table class="compact"><thead><tr><th>File or folder</th><th>Purpose</th></tr></thead><tbody id="dirs"></tbody></table>
+    </div>
+    <div>
+      <h3>Default ports on the VM and PC</h3>
+      <table class="compact"><thead><tr><th>App</th><th>Port</th><th>Open to</th></tr></thead><tbody id="ports"></tbody></table>
+    </div>
+  </div>
+
+  <h3>How each part is built, and how to change it</h3>
+  <table class="stack"><thead><tr><th>Part</th><th>Built with</th><th>Change it in</th><th>Then</th></tr></thead><tbody id="parts"></tbody></table>
+
+  <h3>Commands</h3>
+  <div class="two" id="cmds"></div>
+  <h3>Secrets</h3>
+  <p>On the VM, <code>~/media/.env</code> holds the API keys for Radarr, Sonarr and Prowlarr. App settings in <code>~/media/config/</code> can also contain keys.</p>
+  <p>Setup uses your NordVPN access token to get a WireGuard key. It saves the key in <code>~/media/secrets/wireguard_private_key</code> and discards the token.</p>
+</div></section>
+</main>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+if (location.pathname === '/docs') $('home').hidden = false;
+const markSection = () => {
+  document.querySelectorAll('nav a').forEach((a) => {
+    if (a.hash === (location.hash || '#map')) a.setAttribute('aria-current', 'location');
+    else a.removeAttribute('aria-current');
+  });
+};
+window.addEventListener('hashchange', markSection);
+markSection();
+
+const PATHS = {
+  tv: ['Watch on a TV', 'For local playback, Plex reads the media disk and sends video straight to your TV. The stream stays on your home network.', 'The VM firewall accepts Plex connections from private addresses. Plex can encrypt the stream if the TV app supports it.', 'Some TV apps use an unencrypted connection.'],
+  ask: ['Request something', 'Seerr sends your request to Radarr or Sonarr. They use Prowlarr to search the sources you chose.', 'Searches go through the encrypted VPN tunnel to NordVPN.', 'The tunnel does not protect the page you open on your home network.'],
+  get: ['Download', 'qBittorrent shares the VPN container’s network and saves files on the media disk.', 'Setup binds torrent transfers to the VPN interface. WireGuard encrypts the connection to NordVPN.', 'NordVPN can see where traffic goes after it leaves the tunnel.'],
+  away: ['Away from home', 'Your phone connects to the Windows PC through Tailscale. The dashboard forwards requests to Plex, the six media apps and Books if installed. The router needs no port forwarding.', 'Tailscale carries HTTPS over WireGuard. The dashboard checks your Tailscale login and the PC name. Books uses your Tailscale login to open your library.', 'Both layers of encryption end on the PC. App requests continue over plain HTTP on VMware’s private network.'],
+  drop: ['If the VPN stops', 'Film and TV searches and downloads stop. You can still use Plex and Books.', 'Gluetun has its own firewall. The VM loads separate rules before Docker starts. They stay in effect while the VPN reconnects.', 'The VM still allows the apps to reply to existing connections from private and shared address ranges.'],
+};
+const say = $('say'), diagram = $('diagram');
+const show = (key) => {
+  diagram.classList.toggle('drop', key === 'drop');
+  diagram.querySelectorAll('[data-p]').forEach((g) => g.classList.toggle('hit', g.dataset.p.split(' ').includes(key)));
+  document.querySelectorAll('#pick button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === key));
+  const [, how, safe, gap] = PATHS[key];
+  say.innerHTML = `<div><h3>How it works</h3><p>${how}</p></div><div><h3>What protects it</h3><p>${safe}</p></div><div class="gap"><h3>Limits</h3><p>${gap}</p></div>`;
+};
+$('pick').innerHTML = Object.entries(PATHS).map(([k, v]) => `<button type="button" data-k="${k}" aria-pressed="false">${v[0]}</button>`).join('');
+$('pick').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.k); });
+show('get');
+
+const rows = (id, list) => { $(id).innerHTML = list.map((r) => `<tr>${r.map((c) => `<td><span>${c}</span></td>`).join('')}</tr>`).join(''); };
+rows('links', [
+  ['Plex to a TV', 'A local stream stays on the home network. Plex can use encryption.', 'Anyone who can monitor the connection if it is unencrypted'],
+  ['Plex to plex.tv', 'HTTPS for sign-in', 'Plex sees your account and the address you connect from'],
+  ['Media apps to the internet', 'The VM limits new internet traffic from the media network to UDP port 51820 on listed NordVPN servers.', 'NordVPN sees destinations. Sites and peers see the VPN server’s address.'],
+  ['Between the media apps', 'The apps talk over localhost inside the shared VPN network.', 'Processes with access to that network or the VM'],
+  ['Home browser directly to the media apps', 'Plain HTTP', 'Anyone who can monitor that traffic'],
+  ['Books to Project Gutenberg', 'HTTPS without NordVPN', 'Project Gutenberg sees your requests and the address you connect from'],
+  ['Away from home to the PC', 'WireGuard and HTTPS through Tailscale', 'Your device and the PC'],
+  ['App pages from the PC to the VM', 'Plain HTTP over VMware’s private network', 'Anyone who can monitor that network'],
+  ['PC to Books', 'Books listens on the VM’s private link to this PC. The VM drops requests that arrive over the home network, so other devices at home get no answer. An nginx server in front of Books refuses other host names, and changes that name another website as their origin.', 'Anyone who can monitor the private link'],
+  ['SSH from the PC to the VM', 'SSH requires a key. Password logins are disabled.', 'The PC and the VM'],
+]);
+rows('dirs', [
+  ['<code>setup.ps1</code>', 'Installs or updates the home lab. Add <code>-Books</code> to include Books.'],
+  ['<code>plex/</code>', 'Creates the VM and installs Plex'],
+  ['<code>media/</code>', 'Media apps and the VPN'],
+  ['<code>books/</code>', 'Optional Calibre-Web-NextGen library'],
+  ['<code>dashboard/</code>', 'The dashboard, written in Rust'],
+  ['<code>docs/</code>', 'This page'],
+  ['<code>CHANGELOG.md</code>', 'Release notes'],
+  ['<code>/srv/media</code> on the VM', 'Films, TV, music and downloads. Books uses <code>/srv/media/books</code>.'],
+]);
+rows('parts', [
+  ['VM and Plex', 'PowerShell and cloud-init', '<code>plex/create-vm.ps1</code>, <code>plex/user-data.yaml</code>', 'Changes to cloud-init apply to new VMs. The script starts an existing VM if needed and keeps its settings and disks.'],
+  ['Media apps', 'Docker Compose', '<code>media/compose.yaml</code>', 'Copy the media scripts and Compose file to <code>~/media</code> on the VM. Run <code>bash setup.sh</code> there.'],
+  ['Links between the apps', 'Each app’s API', '<code>media/setup.sh</code>, <code>media/connect-seerr.sh</code>', 'For Seerr, sign in with Plex first, then run <code>bash connect-seerr.sh</code> in <code>~/media</code>.'],
+  ['VPN firewall', 'Gluetun, iptables and ipset', '<code>media/firewall.sh</code>', 'Media setup installs the rules and updates the list of NordVPN servers. Run the VPN check below.'],
+  ['Dashboard program', 'Rust and serde_json', '<code>dashboard/src/</code>', 'Run <code>cargo test</code> in <code>dashboard/</code>, then rebuild the program.'],
+  ['Dashboard screens', 'HTML, CSS and JavaScript', '<code>dashboard/src/page.html</code>', 'Rebuild the dashboard. Both pages are part of the program.'],
+  ['These docs', 'HTML, CSS and JavaScript', '<code>docs/index.html</code>', 'Open the file directly or rebuild the dashboard.'],
+]);
+rows('ports', [
+  ['Plex', '32400', 'Private networks and Tailscale'], ['SSH', '22', 'Private networks'],
+  ['Seerr', '5055', 'Home network and Tailscale'], ['Radarr', '7878', 'Home network and Tailscale'],
+  ['Sonarr', '8989', 'Home network and Tailscale'], ['Prowlarr', '9696', 'Home network and Tailscale'],
+  ['qBittorrent', '8080', 'Home network and Tailscale'], ['Bazarr', '6767', 'Home network and Tailscale'],
+  ['Books', '8083', 'This PC and Tailscale'],
+  ['Dashboard on the PC', '8787', 'This PC only'],
+  ['Dashboard via Tailscale Serve', '443', 'Your Tailscale account'],
+]);
+
+const CMDS = [
+  ['Check the PC before creating the VM', 'powershell -ExecutionPolicy Bypass -File plex\\create-vm.ps1 -CheckOnly', 'Run in PowerShell from the project folder. This prints the private VM address without creating the VM.'],
+  ['Log in to the VM', 'ssh -i "$env:USERPROFILE\\.ssh\\homelab_plex" plexadmin@VM-ADDRESS', 'In PowerShell, replace VM-ADDRESS with the private address shown by the VM script.'],
+  ['See whether the VM finished setting up', 'cat /var/lib/plex-setup-result', 'Run on the VM. Prints running, ok or the step that failed.'],
+  ['Check Plex', 'systemctl status plexmediaserver', 'Run on the VM.'],
+  ['Check the VPN firewall', 'bash check-vpn.sh --drop', 'Run in ~/media on the VM with the VPN connected. This interrupts downloads while it checks the firewall and waits for the VPN to reconnect.'],
+  ['Check the media app logins', 'bash check-logins.sh', 'Run in ~/media on the VM. This checks the five apps other than Seerr and skips qBittorrent while downloads are paused.'],
+  ['Build the dashboard', 'cargo build --release', 'Run in dashboard/ on Windows with Rust installed. The program is target/release/homelab-dashboard.exe.'],
+  ['Update the copy that starts with Windows', 'powershell -ExecutionPolicy Bypass -File start-with-windows.ps1', 'Run in dashboard/ after building. This installs and starts the new copy.'],
+];
+$('cmds').innerHTML = CMDS.map(([t, c, n], i) => `<div class="cmd"><p>${t}</p><pre id="c${i}" tabindex="0">${c}</pre><button type="button" data-c="${i}">Copy</button><p>${n}</p></div>`).join('');
+$('cmds').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  try { await navigator.clipboard.writeText(CMDS[b.dataset.c][1]); b.textContent = 'Copied'; }
+  catch { getSelection().selectAllChildren($('c' + b.dataset.c)); b.textContent = 'Selected'; }
+  setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+});
+
+const root = document.documentElement, btn = $('theme');
+try { if (localStorage.getItem('theme') === 'light') root.dataset.theme = 'light'; } catch {}
+const isLight = () => root.dataset.theme === 'light';
+const updateThemeLabel = () => { btn.textContent = isLight() ? 'Dark mode' : 'Light mode'; };
+btn.addEventListener('click', () => {
+  root.dataset.theme = isLight() ? 'dark' : 'light';
+  updateThemeLabel();
+  try { localStorage.setItem('theme', root.dataset.theme); } catch {}
+});
+updateThemeLabel();
+
+document.querySelectorAll('.stack').forEach((t) => {
+  const heads = [...t.tHead.rows[0].cells].map((c) => c.textContent);
+  [...t.tBodies[0].rows].forEach((r) => [...r.cells].forEach((c, i) => { c.dataset.l = heads[i]; }));
+});
+}
+</script>
+</body>
+</html>

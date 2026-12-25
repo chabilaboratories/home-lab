@@ -1,0 +1,303 @@
+#cloud-config
+hostname: plex
+preserve_hostname: false
+manage_etc_hosts: true
+
+# Grow the system disk automatically.
+growpart:
+  mode: auto
+  devices: ["/"]
+resize_rootfs: true
+
+# SSH key authentication only.
+disable_root: true
+ssh_pwauth: false
+users:
+  - name: plexadmin
+    groups: [sudo]
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    ssh_authorized_keys:
+      - "__SSH_PUBLIC_KEY__"
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/00-plex.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      PubkeyAuthentication yes
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      AuthenticationMethods publickey
+      PermitRootLogin no
+
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root:root
+    permissions: '0644'
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+  # Keeps Plex from starting with an empty library if the media disk is missing.
+  - path: /etc/systemd/system/plexmediaserver.service.d/media.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      RequiresMountsFor=/srv/media
+
+  # Runs on every start until it succeeds, so a failed first start can recover.
+  - path: /var/lib/cloud/scripts/per-boot/plex-setup
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/bash
+      set -Eeuo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      export LC_ALL=C
+      umask 022
+
+      RESULT=/var/lib/plex-setup-result
+      if grep -qx ok "$RESULT" 2>/dev/null; then exit 0; fi
+
+      MEDIA=/srv/media
+      KEYRING=/etc/apt/keyrings/plex.gpg
+      REPO=/etc/apt/sources.list.d/plex.list
+      EXPECTED=6EFFEB478A6559D75C7C4FE706C521790B9CFFDE
+      STEP="initializing setup"
+      TMP=""
+
+      finish() {
+          local rc=$?
+          trap - EXIT
+          if (( rc == 0 )); then
+              printf 'ok\n' > "$RESULT"
+          else
+              printf 'failed: %s (exit %s)\n' "$STEP" "$rc" > "$RESULT"
+          fi
+          if [[ -n "$TMP" ]]; then
+              rm -rf -- "$TMP"
+          fi
+          exit "$rc"
+      }
+
+      fail() {
+          STEP="$1"
+          exit 1
+      }
+
+      # Some package commands do not wait for one that is already running, such as
+      # Ubuntu's own updates soon after a start.
+      try_again() {
+          local attempt
+          for attempt in {1..30}; do
+              if "$@"; then return 0; fi
+              sleep 10
+          done
+          return 1
+      }
+
+      trap finish EXIT
+      trap 'exit 1' HUP INT TERM
+      printf 'running\n' > "$RESULT"
+      TMP=$(mktemp -d)
+
+      STEP="validating SSH configuration"
+      # Ubuntu starts sshd on the first connection, so this folder may not exist.
+      install -d -m 0755 /run/sshd
+      sshd -t
+      systemctl try-reload-or-restart ssh.service
+
+      # Install prerequisites from Ubuntu.
+      # Finish any package work that a power loss interrupted.
+      STEP="repairing interrupted package work"
+      try_again dpkg --configure -a
+
+      STEP="updating package indexes"
+      try_again apt-get -o Acquire::Retries=3 update
+
+      STEP="installing system packages"
+      apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=300 install -y \
+          open-vm-tools ca-certificates curl gnupg \
+          ufw unattended-upgrades acl e2fsprogs diffutils
+
+      STEP="enabling VMware tools"
+      systemctl enable --now open-vm-tools.service
+
+      STEP="enabling automatic security updates"
+      systemctl enable --now unattended-upgrades.service
+      systemctl enable --now apt-daily.timer apt-daily-upgrade.timer
+
+      # Permit only private LAN access to SSH and Plex.
+      STEP="configuring firewall"
+      ufw default deny incoming
+      ufw default deny routed
+      ufw default allow outgoing
+
+      for network in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7; do
+          ufw allow from "$network" to any port 22 proto tcp
+          ufw allow from "$network" to any port 32400 proto tcp
+      done
+
+      ufw --force enable
+
+      # Verify the dedicated media disk.
+      STEP="checking media disk"
+      udevadm settle
+      # Linux may swap sda and sdb, so find the disk by its position in the VM.
+      disks=(/dev/disk/by-path/pci-*-scsi-0:0:1:0)
+      [[ ${#disks[@]} -eq 1 && -b "${disks[0]}" ]] || fail "media disk not found"
+      DISK=$(readlink -f "${disks[0]}")
+      [[ "$(lsblk -dnro TYPE "$DISK")" == disk ]] \
+          || fail "media disk is not a whole disk"
+      [[ "$(lsblk -nrpo NAME "$DISK" | wc -l)" -eq 1 ]] \
+          || fail "media disk has partitions or dependent devices"
+      [[ "$(blockdev --getro "$DISK")" == 0 ]] \
+          || fail "media disk is read-only"
+
+      STEP="probing media disk signatures"
+      signatures=$(wipefs --noheadings --output TYPE "$DISK")
+
+      if [[ -z "$signatures" ]]; then
+          # Absence of signatures alone does not prove a blank disk.
+          STEP="checking that the media disk is blank"
+          if findmnt -rn -S "$DISK" >/dev/null; then
+              fail "unsigned media disk is already mounted"
+          fi
+
+          # Look at the whole disk, in four parts at once. The parts of a new VMware
+          # disk that were never written are not read from the real disk, so this
+          # takes minutes, not hours.
+          started=$SECONDS
+          size=$(blockdev --getsize64 "$DISK")
+          part=$(((size + 3) / 4))
+          checks=()
+          for ((at = 0; at < size; at += part)); do
+              cmp -s -i "$at:0" -n "$((size - at < part ? size - at : part))" "$DISK" /dev/zero &
+              checks+=("$!")
+          done
+          for check in "${checks[@]}"; do
+              wait "$check" || fail "media disk contains data or could not be read"
+          done
+          echo "plex-setup: checked the whole media disk in $((SECONDS - started)) s"
+
+          STEP="formatting verified blank media disk"
+          mkfs.ext4 -L media "$DISK"
+          udevadm settle
+      else
+          # Preserve existing filesystems and reject unexpected layouts.
+          [[ "$(blkid -p -s TYPE -o value "$DISK")" == ext4 ]] \
+              || fail "existing media disk is not ext4"
+          [[ "$(blkid -p -s LABEL -o value "$DISK")" == media ]] \
+              || fail "existing filesystem does not have label media"
+          [[ "$(echo "$signatures" | xargs)" == ext4 ]] \
+              || fail "media disk has conflicting signatures"
+      fi
+
+      STEP="checking media label uniqueness"
+      labeled=$(blkid -c /dev/null -t LABEL=media -o device)
+      [[ "$labeled" == "$DISK" ]] \
+          || fail "media label is missing, duplicated or on another disk"
+
+      # Maintain exactly one compatible fstab entry.
+      STEP="configuring persistent media mount"
+      [[ ! -L "$MEDIA" ]] || fail "media mountpoint is a symlink"
+      mkdir -p "$MEDIA"
+
+      entry='LABEL=media /srv/media ext4 defaults,nofail 0 2'
+      existing=$(awk '
+          /^[[:space:]]*#/ { next }
+          $1 == "LABEL=media" || $2 == "/srv/media" { print }
+      ' /etc/fstab)
+
+      if [[ -z "$existing" ]]; then
+          printf '\n%s\n' "$entry" >> /etc/fstab
+      elif [[ "$existing" != "$entry" ]]; then
+          fail "conflicting media entry in /etc/fstab"
+      fi
+
+      systemctl daemon-reload
+
+      STEP="mounting media disk"
+      if ! mountpoint -q "$MEDIA"; then
+          [[ -z "$(ls -A "$MEDIA")" ]] \
+              || fail "unmounted media directory contains data"
+          mount "$MEDIA"
+      fi
+
+      [[ "$(findmnt -nro SOURCE --mountpoint "$MEDIA")" == "$DISK" ]] \
+          || fail "wrong device mounted at /srv/media"
+      [[ "$(findmnt -nro FSTYPE --mountpoint "$MEDIA")" == ext4 ]] \
+          || fail "unexpected media filesystem type"
+
+      # Verify the primary signing key before trusting it.
+      STEP="downloading Plex signing key"
+      export GNUPGHOME="$TMP/gnupg"
+      install -d -m 0700 "$GNUPGHOME"
+
+      curl --fail --silent --show-error --location \
+          --proto '=https' --proto-redir '=https' \
+          --retry 3 --connect-timeout 20 \
+          https://downloads.plex.tv/plex-keys/PlexSign.v2.key \
+          -o "$TMP/plex.key"
+
+      STEP="reading Plex signing key"
+      gpg --batch --with-colons --show-keys "$TMP/plex.key" \
+          > "$TMP/key-info"
+
+      actual=$(awk -F: '
+          $1 == "pub" { primary=1; next }
+          $1 == "fpr" && primary { print $10; primary=0 }
+      ' "$TMP/key-info")
+
+      [[ "$actual" == "$EXPECTED" ]] \
+          || fail "Plex signing key fingerprint mismatch"
+
+      STEP="installing verified Plex signing key"
+      install -d -m 0755 /etc/apt/keyrings
+      gpg --batch --dearmor --output "$TMP/plex.gpg" "$TMP/plex.key"
+      install -m 0644 "$TMP/plex.gpg" "$KEYRING"
+
+      STEP="configuring Plex repository"
+      printf 'deb [signed-by=%s] https://repo.plex.tv/deb/ public main\n' \
+          "$KEYRING" > "$REPO"
+
+      STEP="updating verified Plex repository"
+      try_again apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
+
+      STEP="installing Plex Media Server"
+      apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=300 install -y plexmediaserver
+
+      # Grant access without recursively changing existing media.
+      STEP="configuring media directory permissions"
+      id plex >/dev/null
+      id plexadmin >/dev/null
+      setfacl -m u:plexadmin:rx,u:plex:rx "$MEDIA"
+
+      for folder in movies tv music; do
+          path="$MEDIA/$folder"
+          [[ ! -L "$path" ]] || fail "$folder is a symlink"
+          mkdir -p "$path"
+          mountpoint -q "$path" && fail "$folder is a separate mount"
+          setfacl -m u:plexadmin:rwx,u:plex:rx "$path"
+          setfacl -d -m u:plexadmin:rwx,u:plex:rx "$path"
+
+          runuser -u plexadmin -- test -w "$path" \
+              || fail "plexadmin cannot write to $folder"
+          runuser -u plex -- test -r "$path" \
+              || fail "plex cannot read $folder"
+          runuser -u plex -- test -x "$path" \
+              || fail "plex cannot traverse $folder"
+      done
+
+      STEP="enabling Plex Media Server"
+      systemctl enable --now plexmediaserver.service
+      systemctl is-active --quiet plexmediaserver.service
+
+      STEP="verifying firewall"
+      ufw status | grep -q '^Status: active$'
+
+      STEP="verifying media mount"
+      mountpoint -q "$MEDIA"
+      exit 0

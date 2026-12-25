@@ -1,0 +1,16 @@
+{
+  "name": "Books",
+  "about": "Free books for your phone and e-reader",
+  "order": 2,
+  "vm": {
+    "file": "C:\\VirtualMachines\\plex\\plex.vmx",
+    "address": "192.0.2.10",
+    "user": "plexadmin",
+    "key": "%USERPROFILE%\\.ssh\\homelab_plex",
+    "known_hosts": "C:\\VirtualMachines\\plex\\known_hosts"
+  },
+  "parts": [
+    { "name": "Find books", "about": "Search and add", "port": 8083, "check": "/", "open": "/app/find-books" },
+    { "name": "Library", "about": "Read and send", "port": 8083, "check": "/", "open": "/app/" }
+  ]
+}

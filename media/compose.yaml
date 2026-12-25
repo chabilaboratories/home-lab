@@ -1,0 +1,111 @@
+# Runs on the Plex VM. setup.sh creates .env and starts these apps.
+name: media
+
+# Every app shares the vpn container's network, so NordVPN is the only way any of
+# them can reach the internet. They reach each other at localhost.
+x-app: &app
+  restart: unless-stopped
+  network_mode: "service:vpn"
+  depends_on:
+    vpn:
+      condition: service_started
+      restart: true
+
+x-env: &env
+  PUID: ${PUID}
+  PGID: ${PGID}
+  TZ: ${TZ}
+
+services:
+  vpn:
+    image: qmcgaw/gluetun:v3.41.3
+    # Clears away finished commands, such as the one the dashboard runs every 10 seconds.
+    # Otherwise they fill the container in about a day, and its health check fails.
+    init: true
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    environment:
+      TZ: ${TZ}
+      VPN_SERVICE_PROVIDER: nordvpn
+      VPN_TYPE: wireguard
+      SERVER_COUNTRIES: ${VPN_COUNTRY}
+      SERVER_CATEGORIES: P2P
+    secrets: [wireguard_private_key]
+    # Without these, a failed lookup could be repeated through the home DNS server.
+    dns: [127.0.0.1]
+    dns_search: ["."]
+    networks: [media]
+    # On every IPv4 address of the VM, which are all private. Not on IPv6, because
+    # that address is public, and the VM's firewall does not cover ports that
+    # Docker publishes.
+    ports:
+      - "0.0.0.0:5055:5055" # Seerr
+      - "0.0.0.0:7878:7878" # Radarr
+      - "0.0.0.0:8989:8989" # Sonarr
+      - "0.0.0.0:9696:9696" # Prowlarr
+      - "0.0.0.0:8080:8080" # qBittorrent
+      - "0.0.0.0:6767:6767" # Bazarr
+
+  seerr:
+    <<: *app
+    image: ghcr.io/seerr-team/seerr:v3.5.2
+    init: true
+    user: "${PUID}:${PGID}"
+    environment:
+      TZ: ${TZ}
+      # A connection attempt gets 0.25 seconds by default. Through a busy VPN it takes longer.
+      NODE_OPTIONS: --network-family-autoselection-attempt-timeout=5000
+    volumes: ["./config/seerr:/app/config"]
+
+  radarr:
+    <<: *app
+    image: lscr.io/linuxserver/radarr:7.0.3
+    environment:
+      <<: *env
+      RADARR__AUTH__APIKEY: ${RADARR_KEY}
+      RADARR__SERVER__TRUSTEDNETWORKS: ${PRIVATE_NETWORK}
+    volumes: ["./config/radarr:/config", "/srv/media:/data"]
+
+  sonarr:
+    <<: *app
+    image: lscr.io/linuxserver/sonarr:4.0.20
+    environment:
+      <<: *env
+      SONARR__AUTH__APIKEY: ${SONARR_KEY}
+      SONARR__SERVER__TRUSTEDNETWORKS: ${PRIVATE_NETWORK}
+    volumes: ["./config/sonarr:/config", "/srv/media:/data"]
+
+  prowlarr:
+    <<: *app
+    image: lscr.io/linuxserver/prowlarr:3.1.0
+    environment:
+      <<: *env
+      PROWLARR__AUTH__APIKEY: ${PROWLARR_KEY}
+      PROWLARR__SERVER__TRUSTEDNETWORKS: ${PRIVATE_NETWORK}
+    volumes: ["./config/prowlarr:/config"]
+
+  qbittorrent:
+    <<: *app
+    image: lscr.io/linuxserver/qbittorrent:5.3.1
+    environment:
+      <<: *env
+      WEBUI_PORT: 8080
+    volumes: ["./config/qbittorrent:/config", "/srv/media:/data"]
+
+  bazarr:
+    <<: *app
+    image: lscr.io/linuxserver/bazarr:1.6.3
+    environment: *env
+    volumes: ["./config/bazarr:/config", "/srv/media:/data"]
+
+secrets:
+  wireguard_private_key:
+    file: ./secrets/wireguard_private_key
+
+networks:
+  media:
+    # The firewall covers IPv4, so there must be no IPv6.
+    enable_ipv6: false
+    ipam:
+      config: [{ subnet: 172.30.0.0/24 }] # Also in firewall.sh

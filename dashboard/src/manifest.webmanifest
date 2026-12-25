@@ -1,0 +1,9 @@
+{
+  "name": "Home lab",
+  "short_name": "Home lab",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#04140d",
+  "theme_color": "#04140d",
+  "icons": [{ "src": "/icon.png", "sizes": "180x180", "type": "image/png" }]
+}

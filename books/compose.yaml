@@ -1,0 +1,79 @@
+# Runs on the Plex VM. setup.sh creates .env and starts the app.
+name: books
+
+services:
+  # The app signs in whoever a request names, and accepts some changes from any website. So
+  # every request passes here first.
+  gate:
+    image: nginx:1.30.9-alpine-slim
+    restart: unless-stopped
+    # An older installation has the port in use by the app, until that is replaced.
+    depends_on: [books]
+    # Only on the private network inside the PC, which firewall.sh makes sure of. Nobody at
+    # home may reach this without passing Tailscale, because they could claim to be anyone.
+    ports: ["${PRIVATE_ADDRESS}:8083:8083"]
+    configs:
+      - source: gate
+        target: /etc/nginx/conf.d/default.conf
+
+  books:
+    image: ghcr.io/new-usemame/calibre-web-nextgen:v4.1.94
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      # Look into the folder for new books every few seconds. Waiting for a signal instead
+      # misses a requested book if its importer is a moment late, and the book never arrives.
+      CWA_WATCH_MODE: poll
+      # Bazarr has the same host name, and browsers do not tell their cookies apart by port.
+      COOKIE_PREFIX: books_
+    # It does not use the VPN, because Project Gutenberg can block shared VPN addresses.
+    volumes:
+      - ./config:/config
+      # A book that lands here is added to the library and then removed from here.
+      - ./incoming:/cwa-book-ingest
+      - /srv/media/books:/calibre-library
+
+configs:
+  gate:
+    # Compose turns each $$ into one.
+    content: |
+      # A website can point its own name at this address, and its pages could then send any
+      # header. They cannot hide that name. Only Tailscale hands out names under ts.net.
+      map $$http_host $$ours {
+          default 0;
+          "~*^(localhost|[0-9.]+|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net)(:[0-9]+)?$$" 1;
+      }
+      # A page of another website can also send a change without seeing the answer. Browsers
+      # name the website in Origin then, so it has to be the one that was asked.
+      map "$$http_origin $$http_host" $$foreign {
+          default 1;
+          "~^ " 0;
+          "~*^https?://([^ ]+) \1$$" 0;
+      }
+      server {
+          listen 8083;
+          server_tokens off;
+          if ($$ours = 0) { return 403; }
+          if ($$foreign) { return 403; }
+          # Books can be large, and some answers take a while.
+          client_max_body_size 0;
+          proxy_request_buffering off;
+          proxy_buffering off;
+          proxy_read_timeout 1h;
+          # Asks again after an update, which can give the app another address.
+          resolver 127.0.0.11 valid=5s;
+          set $$app books;
+          location / {
+              proxy_pass http://$$app:8083;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$http_host;
+              proxy_set_header Connection "";
+          }
+      }
+
+networks:
+  default:
+    # The firewall covers IPv4, so there must be no IPv6.
+    enable_ipv6: false
